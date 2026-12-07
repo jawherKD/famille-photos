@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>famille_kodhai</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff5fa2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="famille_kodhai">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  * { box-sizing: border-box; -webkit-user-select: none; user-select: none;
+      -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overscroll-behavior: none; }
+  body { text-align: center; color: #4a2c6d;
+         font-family: "Comic Sans MS", "Chalkboard SE", "Trebuchet MS", sans-serif;
+         background: linear-gradient(135deg, #ffd6e8 0%, #fff3b0 35%, #c8f7dc 65%, #cde7ff 100%); }
+  h1 { font-size: 38px; margin: 10px 0; color: #ff5fa2; text-shadow: 3px 3px 0 #fff, 5px 5px 0 #ffd23f; }
+  .ballons { font-size: 40px; letter-spacing: 8px; }
+  #connexion { padding: 8vh 20px 20px; }
+  #connexion p { font-size: 22px; }
+  #connexion input { font-size: 30px; width: 170px; text-align: center; padding: 12px; border-radius: 20px;
+                     border: 4px dashed #ff9f1c; background: #fff; color: #4a2c6d; -webkit-user-select: text; user-select: text; }
+  button { font-family: inherit; font-size: 22px; padding: 14px 26px; margin: 10px; border-radius: 30px; border: none;
+           color: #fff; cursor: pointer; box-shadow: 0 5px 0 rgba(0,0,0,.15); }
+  button:active { transform: translateY(4px); box-shadow: 0 1px 0 rgba(0,0,0,.15); }
+  #entrer { background: #ff5fa2; }
+  #erreur { color: #e63946; min-height: 24px; font-size: 18px; }
+
+  #galerie { display: none; position: fixed; inset: 0; background: #000; overflow: hidden; touch-action: pan-y; }
+  #scene { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #scene img, #scene video { max-width: 100%; max-height: 100%; object-fit: contain; pointer-events: none; }
+  #scene video { pointer-events: auto; }
+  #message { position: absolute; color: #fff; font-size: 20px; padding: 20px; }
+  #compteur { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 2;
+              font-size: 18px; font-weight: bold; color: #fff; padding: 6px 16px; border-radius: 20px;
+              background: linear-gradient(90deg, #ff5fa2, #ff9f1c); white-space: nowrap; }
+  .fleche { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; margin: 0;
+            width: 56px; height: 56px; padding: 0; border-radius: 50%; font-size: 26px; opacity: .8; }
+  .fleche:active { transform: translateY(-46%); }
+  #gauche { left: 8px; background: #3fa7ff; }
+  #droite { right: 8px; background: #2ec27e; }
+  #actualiser { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 8px; z-index: 2; margin: 0;
+                width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 22px; background: #ff9f1c; opacity: .85; }
+  #quitter { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 8px; z-index: 2; margin: 0;
+             width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 20px; background: #8e6bbf; opacity: .85; }
+  @media print { body { display: none !important; } }
+</style>
+</head>
+<body>
+  <div id="connexion">
+    <div class="ballons">🎈🌈🧸</div>
+    <h1>famille_kodhai</h1>
+    <p>Entrez le code secret 🔑</p>
+    <input id="code" type="password" inputmode="numeric" autocomplete="off">
+    <br><button id="entrer">Voir les photos ✨</button>
+    <p id="erreur"></p>
+  </div>
+
+  <div id="galerie">
+    <div id="compteur"></div>
+    <button id="quitter" title="Changer de code">🔒</button>
+    <button id="actualiser" title="Actualiser">🔄</button>
+    <div id="scene"></div>
+    <button class="fleche" id="gauche">◀</button>
+    <button class="fleche" id="droite">▶</button>
+  </div>
+
+<script>
+// ====== RÉGLAGE ======
+const URL_API = 'https://script.google.com/macros/s/AKfycbwT64VAhCwv98PyewXbiPT9rPST4CGaeMjhdwKIHM1COplyLTlNdISgX_xZ2EqxnBmO/exec';
+// =====================
+
+const $ = id => document.getElementById(id);
+let code = '', medias = [], index = 0;
+const cache = {};          // id -> URL objet (mémoire seulement)
+const enCours = {};        // id -> promesse
+
+async function api(params) {
+  const url = URL_API + '?' + new URLSearchParams(params);
+  const rep = await fetch(url);
+  if (!rep.ok) throw new Error('Problème de connexion (' + rep.status + ')');
+  const json = await rep.json();
+  if (json.erreur) throw new Error(json.erreur);
+  return json;
+}
+
+async function entrer(auto) {
+  const saisi = $('code').value.trim();
+  if (!saisi) return;
+  $('erreur').textContent = 'Chargement…';
+  try {
+    medias = (await api({ action: 'medias', code: saisi })).medias;
+    code = saisi;
+    localStorage.setItem('code', code);
+    index = 0;
+    $('connexion').style.display = 'none';
+    $('galerie').style.display = 'block';
+    afficher();
+  } catch (e) {
+    if (/Code incorrect/.test(e.message)) localStorage.removeItem('code');
+    $('erreur').textContent = e.message;
+    $('connexion').style.display = 'block';
+    $('galerie').style.display = 'none';
+  }
+}
+
+function charger(i) {
+  const m = medias[i], id = m.id;
+  if (cache[id]) return Promise.resolve(cache[id]);
+  if (enCours[id]) return enCours[id];
+  enCours[id] = (async () => {
+    const j = await api({ action: m.t === 'video' ? 'video' : 'photo', code, id });
+    const dataUrl = m.t === 'video' ? j.video : j.image;
+    const blob = await (await fetch(dataUrl)).blob();
+    return (cache[id] = URL.createObjectURL(blob));
+  })().finally(() => delete enCours[id]);
+  return enCours[id];
+}
+
+async function afficher() {
+  const scene = $('scene'), compteur = $('compteur');
+  scene.replaceChildren();
+  if (!medias.length) { compteur.textContent = 'Aucune photo pour le moment.'; return; }
+  const voulu = index, m = medias[voulu];
+  compteur.textContent = 'Chargement…';
+  try {
+    const src = await charger(voulu);
+    if (voulu !== index) return;
+    let el;
+    if (m.t === 'video') {
+      el = document.createElement('video');
+      el.src = src; el.autoplay = true; el.loop = true; el.muted = false; el.controls = false;
+      el.setAttribute('playsinline', ''); el.setAttribute('controlsList', 'nodownload');
+      el.disablePictureInPicture = true;
+      el.addEventListener('click', () => el.paused ? el.play() : el.pause());
+      el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
+    } else {
+      el = document.createElement('img');
+      el.src = src; el.draggable = false;
+    }
+    scene.appendChild(el);
+    compteur.textContent = (voulu + 1) + ' / ' + medias.length + (m.t === 'video' ? ' 🎬' : '');
+  } catch (e) {
+    if (voulu !== index) return;
+    compteur.textContent = '⚠️';
+    const d = document.createElement('div'); d.id = 'message'; d.textContent = e.message; scene.appendChild(d);
+  }
+  // précharge les photos voisines (pas les vidéos, trop lourdes)
+  [1, -1].forEach(d => {
+    const k = (voulu + d + medias.length) % medias.length;
+    if (medias.length > 1 && medias[k].t === 'photo') charger(k).catch(() => {});
+  });
+}
+
+function changer(sens) {
+  if (!medias.length) return;
+  index = (index + sens + medias.length) % medias.length;
+  afficher();
+}
+
+async function actualiser() {
+  try {
+    const premier = medias[0] && medias[0].id;
+    medias = (await api({ action: 'medias', code })).medias;
+    if (!medias[0] || medias[0].id !== premier) index = 0;
+    index = Math.min(index, Math.max(0, medias.length - 1));
+    afficher();
+  } catch (e) { $('compteur').textContent = '⚠️ ' + e.message; }
+}
+
+// Événements
+$('entrer').onclick = () => entrer();
+$('code').addEventListener('keydown', e => { if (e.key === 'Enter') entrer(); });
+$('gauche').onclick = () => changer(-1);
+$('droite').onclick = () => changer(1);
+$('actualiser').onclick = actualiser;
+$('quitter').onclick = () => {
+  localStorage.removeItem('code'); $('code').value = '';
+  $('galerie').style.display = 'none'; $('connexion').style.display = 'block'; $('erreur').textContent = '';
+};
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft') changer(-1);
+  if (e.key === 'ArrowRight') changer(1);
+});
+// Balayage gauche / droite
+let x0 = null;
+$('galerie').addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+$('galerie').addEventListener('touchend', e => {
+  if (x0 === null) return;
+  const dx = e.changedTouches[0].clientX - x0; x0 = null;
+  if (Math.abs(dx) > 50) changer(dx < 0 ? 1 : -1);
+});
+// Pas de menu contextuel (enregistrer l'image) ; actualisation au retour dans l'appli
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && code && $('galerie').style.display === 'block') actualiser();
+});
+
+// Code mémorisé : connexion automatique
+const memo = localStorage.getItem('code');
+if (memo) { $('code').value = memo; entrer(true); }
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
