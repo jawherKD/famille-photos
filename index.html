@@ -332,6 +332,10 @@ const estMoi = x => x.k === 'm' ? x.p === pseudo : (!!x.par && x.par === pseudo)
 function fusionner(j, opt) {
   const premier = !items.length, rec = j.items || [], nouveaux = [];
   rec.forEach(x => { const id = idDe(x); if (!idx[id]) nouveaux.push(x); idx[id] = x; });
+  if (!opt.anciens) {   // actualisation du bas du fil : ce que le serveur ne renvoie plus (photo supprimée) disparaît
+    const presents = new Set(rec.map(idDe)), borne = rec.length ? Math.min(...rec.map(x => x.d)) : (j.plus ? Infinity : -Infinity);
+    items = items.filter(x => { const garde = presents.has(idDe(x)) || x.d < borne; if (!garde) delete idx[idDe(x)]; return garde; });
+  }
   items = items.map(x => idx[idDe(x)]);          // éléments connus : contenu mis à jour, place inchangée
   // Les nouveaux sont insérés sans jamais réordonner l'existant : l'ordre d'arrivée du serveur est conservé,
   // même pour deux éléments de la même milliseconde. Les anciens (page du haut) passent avant, les récents après.
@@ -689,7 +693,10 @@ function ouvrirActions(x, ancre) {
   box.appendChild(barre);
   const act = (idb, txt, fn, cls) => { const b = el('button', 'act' + (cls ? ' ' + cls : ''), txt); b.id = idb; b.type = 'button'; b.onclick = () => { fermerActions(); fn(); }; box.appendChild(b); };
   act('aRepondre', '↩ Répondre', () => definirReponse(id));
-  if (x.k === 'p') act('aOuvrir', '🔍 Ouvrir', () => ouvrirV(id));
+  if (x.k === 'p') {
+    act('aOuvrir', '🔍 Ouvrir', () => ouvrirV(id));
+    if (moi) act('aSupprMedia', '🗑️ Supprimer', () => supprimerMedia(x), 'danger');
+  }
   else {
     act('aCopier', '📋 Copier', () => copier(x.t));
     if (moi) { act('aModifier', '✏️ Modifier', () => commencerModif(x)); act('aRetirer', '🗑️ Retirer', () => retirer(x), 'danger'); }
@@ -704,6 +711,11 @@ async function copier(t) {
   try { await navigator.clipboard.writeText(t); }
   catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); } catch (e2) {} a.remove(); }
   statut('Copié 📋', 1500);
+}
+async function supprimerMedia(x) {
+  if (!confirm(x.t === 'video' ? 'Supprimer cette vidéo pour tout le monde ?' : 'Supprimer cette photo pour tout le monde ?')) return;
+  try { await api({ action: 'supprimermedia', code, appareil, id: x.id }); statut('Supprimée 🗑️', 1500); rafraichir(); }
+  catch (e) { statut('⚠️ ' + e.message); }
 }
 async function retirer(x) {
   if (!confirm('Retirer ce message pour tout le monde ?')) return;
