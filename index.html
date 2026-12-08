@@ -48,6 +48,37 @@
                 width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 22px; background: #ff9f1c; opacity: .85; }
   #quitter { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 8px; z-index: 2; margin: 0;
              width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 20px; background: #8e6bbf; opacity: .85; }
+  #pseudo { width: 260px !important; font-size: 24px !important; }
+  #blocPseudo { display: none; }
+  #blocPseudo small { font-size: 15px; }
+
+  #ajouter { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 8px; z-index: 2; margin: 0;
+             width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 22px; background: #3fa7ff; opacity: .85; }
+  #quitter { left: 64px !important; }
+  #barre { position: absolute; left: 16px; right: 16px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 2;
+           display: none; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 28px; cursor: pointer;
+           background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.25); color: #fff; font-size: 16px; }
+  #barre span:first-of-type { flex: 1; text-align: left; }
+  #barrePar { color: rgba(255,255,255,.7); font-size: 14px; }
+
+  #panneau { display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 65vh; z-index: 20; flex-direction: column;
+             background: #fff8fb; border-radius: 24px 24px 0 0; box-shadow: 0 -4px 20px rgba(0,0,0,.4); text-align: left; }
+  #pHaut { display: flex; align-items: center; gap: 10px; padding: 14px 16px 8px; border-bottom: 1px solid #eee; }
+  #pHaut b { font-size: 20px; flex: 1; }
+  #moi { font-size: 14px; }
+  #fermer { margin: 0; padding: 4px 12px; font-size: 18px; background: #8e6bbf; box-shadow: none; }
+  #liste { flex: 1; overflow-y: auto; padding: 8px 14px; -webkit-overflow-scrolling: touch; }
+  .vide { text-align: center; margin-top: 30px; font-size: 17px; }
+  .bulle { max-width: 78%; margin: 6px 0; padding: 8px 14px; border-radius: 18px; background: #fff; border: 1px solid #e6d9f2;
+           color: #222; font-size: 17px; word-wrap: break-word; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .bulle.moi { margin-left: auto; background: #ff5fa2; border-color: #ff5fa2; color: #fff; }
+  .bulle .qui { font-weight: bold; font-size: 14px; color: #4a2c6d; }
+  .bulle .quand { font-size: 11px; opacity: .6; margin-top: 2px; }
+  #pErreur { color: #e63946; font-size: 14px; padding: 0 16px; min-height: 0; }
+  #saisie { display: flex; gap: 6px; align-items: flex-end; padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
+  #texte { flex: 1; font-family: inherit; font-size: 17px; padding: 10px 14px; border-radius: 22px; border: 1px solid #e6d9f2;
+           resize: none; max-height: 110px; color: #222; -webkit-user-select: text; user-select: text; }
+  #envoyer { margin: 0; width: 46px; height: 46px; padding: 0; border-radius: 50%; font-size: 20px; background: #ff5fa2; }
   @media print { body { display: none !important; } }
 </style>
 </head>
@@ -57,17 +88,34 @@
     <h1>famille_kodhai</h1>
     <p>Entrez le code secret 🔑</p>
     <input id="code" type="password" inputmode="numeric" autocomplete="off">
+    <div id="blocPseudo">
+      <p>Choisissez votre pseudo 🙂<br><small>Définitif : il ne pourra plus être changé.</small></p>
+      <input id="pseudo" type="text" maxlength="20" placeholder="Mamie, Tonton Paul…" autocomplete="off">
+    </div>
     <br><button id="entrer">Voir les photos ✨</button>
     <p id="erreur"></p>
   </div>
 
   <div id="galerie">
     <div id="compteur"></div>
+    <button id="ajouter" title="Ajouter des photos">📷</button>
+    <input id="fichiers" type="file" accept="image/*" multiple hidden>
     <button id="quitter" title="Changer de code">🔒</button>
     <button id="actualiser" title="Actualiser">🔄</button>
     <div id="scene"></div>
     <button class="fleche" id="gauche">◀</button>
     <button class="fleche" id="droite">▶</button>
+    <div id="barre"><span id="barreTexte"></span><span id="barrePar"></span></div>
+  </div>
+
+  <div id="panneau">
+    <div id="pHaut"><b>Messages 💬</b><span id="moi"></span><button id="fermer">✕</button></div>
+    <div id="liste"></div>
+    <div id="pErreur"></div>
+    <form id="saisie">
+      <textarea id="texte" maxlength="500" rows="1" placeholder="Votre message…"></textarea>
+      <button type="submit" id="envoyer">➤</button>
+    </form>
   </div>
 
 <script>
@@ -77,12 +125,30 @@ const URL_API = 'https://script.google.com/macros/s/AKfycbwT64VAhCwv98PyewXbiPT9
 
 const $ = id => document.getElementById(id);
 let code = '', medias = [], index = 0;
+
+// Identité : un identifiant aléatoire par appareil + un pseudo choisi une seule fois (définitif)
+let appareil = localStorage.getItem('appareil');
+if (!appareil || appareil.length < 16) {
+  const a = new Uint8Array(16); crypto.getRandomValues(a);
+  appareil = [...a].map(b => b.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem('appareil', appareil);
+}
+let pseudo = localStorage.getItem('pseudo') || '';
 const cache = {};          // id -> URL objet (mémoire seulement)
 const enCours = {};        // id -> promesse
 
 async function api(params) {
   const url = URL_API + '?' + new URLSearchParams(params);
   const rep = await fetch(url);
+  if (!rep.ok) throw new Error('Problème de connexion (' + rep.status + ')');
+  const json = await rep.json();
+  if (json.erreur) throw new Error(json.erreur);
+  return json;
+}
+
+async function poster(corps) {
+  const rep = await fetch(URL_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                                     body: JSON.stringify(corps) });
   if (!rep.ok) throw new Error('Problème de connexion (' + rep.status + ')');
   const json = await rep.json();
   if (json.erreur) throw new Error(json.erreur);
@@ -97,6 +163,18 @@ async function entrer(auto) {
     medias = (await api({ action: 'medias', code: saisi })).medias;
     code = saisi;
     localStorage.setItem('code', code);
+
+    if (!pseudo) pseudo = (await api({ action: 'moi', code, appareil })).pseudo || '';
+    if (!pseudo) {
+      const voulu = $('pseudo').value.trim();
+      $('blocPseudo').style.display = 'block';
+      if (!voulu) { $('erreur').textContent = 'Choisissez votre pseudo.'; return; }
+      if (!confirm('Vous serez « ' + voulu + ' » pour toujours.\nIl ne pourra plus être modifié.')) {
+        $('erreur').textContent = ''; return;
+      }
+      pseudo = (await api({ action: 'inscrire', code, appareil, pseudo: voulu })).pseudo;
+    }
+    localStorage.setItem('pseudo', pseudo);
     index = 0;
     $('connexion').style.display = 'none';
     $('galerie').style.display = 'block';
@@ -125,8 +203,10 @@ function charger(i) {
 async function afficher() {
   const scene = $('scene'), compteur = $('compteur');
   scene.replaceChildren();
-  if (!medias.length) { compteur.textContent = 'Aucune photo pour le moment.'; return; }
+  if (!medias.length) { compteur.textContent = 'Aucune photo pour le moment.'; majBarre(); return; }
   const voulu = index, m = medias[voulu];
+  majBarre();
+  if (panneauOuvert) { rendre([]); chargerMessages(); }
   compteur.textContent = 'Chargement…';
   try {
     const src = await charger(voulu);
@@ -173,6 +253,126 @@ async function actualiser() {
   } catch (e) { $('compteur').textContent = '⚠️ ' + e.message; }
 }
 
+// ----- Messages sous la photo -----
+let panneauOuvert = false, minuteur = null, dernierNb = -1;
+
+function majBarre() {
+  const m = medias[index];
+  if (!m) { $('barre').style.display = 'none'; return; }
+  $('barre').style.display = 'flex';
+  $('barreTexte').textContent = m.n ? m.n + ' message' + (m.n > 1 ? 's' : '') : 'Écrire un message…';
+  $('barrePar').textContent = m.par ? 'par ' + m.par : '';
+}
+
+function heure(ms) {
+  const d = new Date(ms), a = new Date(), z = v => String(v).padStart(2, '0');
+  const hm = z(d.getHours()) + ':' + z(d.getMinutes());
+  return d.toDateString() === a.toDateString() ? hm : z(d.getDate()) + '/' + z(d.getMonth() + 1) + ' ' + hm;
+}
+
+function rendre(liste) {
+  const zone = $('liste');
+  if (liste.length === dernierNb) return;
+  dernierNb = liste.length;
+  zone.replaceChildren();
+  if (!liste.length) {
+    const v = document.createElement('div'); v.className = 'vide'; v.textContent = 'Soyez le premier à écrire 🙂';
+    zone.appendChild(v); return;
+  }
+  for (const m of liste) {
+    const b = document.createElement('div'); b.className = 'bulle' + (m.p === pseudo ? ' moi' : '');
+    if (m.p !== pseudo) { const q = document.createElement('div'); q.className = 'qui'; q.textContent = m.p; b.appendChild(q); }
+    const t = document.createElement('div'); t.textContent = m.t; b.appendChild(t);
+    const h = document.createElement('div'); h.className = 'quand'; h.textContent = heure(m.d); b.appendChild(h);
+    zone.appendChild(b);
+  }
+  zone.scrollTop = zone.scrollHeight;
+}
+
+async function chargerMessages(silencieux) {
+  const m = medias[index];
+  if (!m) return;
+  try {
+    const j = await api({ action: 'messages', code, id: m.id });
+    if (!medias[index] || medias[index].id !== m.id) return;
+    rendre(j.messages);
+    m.n = j.messages.length; majBarre();
+    $('pErreur').textContent = '';
+  } catch (e) { if (!silencieux) $('pErreur').textContent = '⚠️ ' + e.message; }
+}
+
+function ajusterPanneau() {   // garde le panneau au-dessus du clavier (iPhone)
+  const v = window.visualViewport, p = $('panneau');
+  if (!v) return;
+  p.style.bottom = Math.max(0, window.innerHeight - v.height - v.offsetTop) + 'px';
+  p.style.height = Math.min(window.innerHeight * 0.65, v.height - 20) + 'px';
+}
+if (window.visualViewport) {
+  visualViewport.addEventListener('resize', ajusterPanneau);
+  visualViewport.addEventListener('scroll', ajusterPanneau);
+}
+
+function ouvrirPanneau() {
+  if (!medias[index]) return;
+  panneauOuvert = true; dernierNb = -1;
+  $('panneau').style.display = 'flex'; $('moi').textContent = 'Vous : ' + pseudo;
+  rendre([]); dernierNb = -1; ajusterPanneau(); chargerMessages();
+  minuteur = setInterval(() => chargerMessages(true), 6000);   // les nouveaux messages arrivent tout seuls
+}
+function fermerPanneau() {
+  panneauOuvert = false; clearInterval(minuteur); $('panneau').style.display = 'none';
+}
+
+$('barre').onclick = ouvrirPanneau;
+$('fermer').onclick = fermerPanneau;
+$('saisie').addEventListener('submit', async e => {
+  e.preventDefault();
+  const texte = $('texte').value.trim(), m = medias[index];
+  if (!texte || !m) return;
+  $('envoyer').disabled = true; $('pErreur').textContent = '';
+  try {
+    await api({ action: 'envoyer', code, appareil, id: m.id, texte });
+    $('texte').value = ''; $('texte').style.height = '';
+    dernierNb = -1; await chargerMessages();
+  } catch (err) { $('pErreur').textContent = '⚠️ ' + err.message; }
+  $('envoyer').disabled = false;
+});
+$('texte').addEventListener('input', e => {
+  e.target.style.height = 'auto'; e.target.style.height = Math.min(110, e.target.scrollHeight) + 'px';
+});
+
+// ----- Dépôt de photos -----
+function reduire(fichier) {
+  return new Promise((ok, ko) => {
+    const url = URL.createObjectURL(fichier), img = new Image();
+    img.onload = () => {
+      const r = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('Photo illisible')); };
+    img.src = url;
+  });
+}
+
+$('ajouter').onclick = () => $('fichiers').click();
+$('fichiers').onchange = async e => {
+  const fichiers = [...e.target.files]; e.target.value = '';
+  if (!fichiers.length) return;
+  let envoyees = 0;
+  try {
+    for (const f of fichiers) {
+      $('compteur').textContent = 'Envoi ' + (envoyees + 1) + ' / ' + fichiers.length + '…';
+      await poster({ action: 'deposer', code, appareil, image: await reduire(f) });
+      envoyees++;
+    }
+    $('compteur').textContent = envoyees > 1 ? envoyees + ' photos ajoutées 🎉' : 'Photo ajoutée 🎉';
+  } catch (err) { $('compteur').textContent = '⚠️ ' + err.message; }
+  if (envoyees) setTimeout(actualiser, 800);
+};
+
 // Événements
 $('entrer').onclick = () => entrer();
 $('code').addEventListener('keydown', e => { if (e.key === 'Enter') entrer(); });
@@ -180,7 +380,7 @@ $('gauche').onclick = () => changer(-1);
 $('droite').onclick = () => changer(1);
 $('actualiser').onclick = actualiser;
 $('quitter').onclick = () => {
-  localStorage.removeItem('code'); $('code').value = '';
+  fermerPanneau(); localStorage.removeItem('code'); $('code').value = '';
   $('galerie').style.display = 'none'; $('connexion').style.display = 'block'; $('erreur').textContent = '';
 };
 document.addEventListener('keydown', e => {
