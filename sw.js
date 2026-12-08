@@ -9,7 +9,7 @@ if (FIREBASE_CONFIG.apiKey) {
 
 // Service worker : met en cache uniquement la coquille de l'application.
 // Les photos et vidéos ne sont JAMAIS mises en cache sur le disque.
-const CACHE = 'famille-kodhai-v3';
+const CACHE = 'famille-kodhai-v4';
 const COQUILLE = ['./', 'index.html', 'firebase-config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png'];
 
 self.addEventListener('install', e => {
