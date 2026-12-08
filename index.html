@@ -81,6 +81,10 @@
   .bulle.moi { margin-left: auto; background: #ff5fa2; border-color: #ff5fa2; color: #fff; }
   .bulle .qui { font-weight: bold; font-size: 14px; color: #4a2c6d; }
   .bulle .quand { font-size: 11px; opacity: .6; margin-top: 2px; }
+  .bulle.moi { cursor: pointer; }
+  #bandeauModif { display: none; align-items: center; justify-content: space-between; background: #ffe9b3; padding: 4px 8px 4px 16px; font-size: 14px; }
+  #bandeauModif button { margin: 0; padding: 4px 12px; font-size: 14px; background: #8e6bbf; box-shadow: none; }
+  #astuce { text-align: center; font-size: 12px; color: #999; padding-bottom: 4px; display: none; }
   #pErreur { color: #e63946; font-size: 14px; padding: 0 16px; min-height: 0; }
   #saisie { display: flex; gap: 6px; align-items: flex-end; padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
   #texte { flex: 1; font-family: inherit; font-size: 17px; padding: 10px 14px; border-radius: 22px; border: 1px solid #e6d9f2;
@@ -129,8 +133,10 @@
 
   <div id="panneau">
     <div id="pHaut"><b>Messages 💬</b><span id="moi"></span><button id="fermer">✕</button></div>
+    <div id="astuce">Touchez un de vos messages pour le modifier</div>
     <div id="liste"></div>
     <div id="pErreur"></div>
+    <div id="bandeauModif"><span>✏️ Modification du message</span><button type="button" id="annulerModif">Annuler</button></div>
     <form id="saisie">
       <textarea id="texte" maxlength="500" rows="1" placeholder="Votre message…"></textarea>
       <button type="submit" id="envoyer">➤</button>
@@ -303,7 +309,7 @@ async function actualiser() {
 }
 
 // ----- Messages sous la photo -----
-let panneauOuvert = false, minuteur = null, dernierNb = -1;
+let panneauOuvert = false, minuteur = null, dernierNb = -1, dernierN = null;
 
 function majBarre() {
   const m = medias[index];
@@ -319,11 +325,15 @@ function heure(ms) {
   return d.toDateString() === a.toDateString() ? hm : z(d.getDate()) + '/' + z(d.getMonth() + 1) + ' ' + hm;
 }
 
+let modif = null;   // identifiant du message en cours de modification
 function rendre(liste) {
-  const zone = $('liste');
-  if (liste.length === dernierNb) return;
-  dernierNb = liste.length;
+  const zone = $('liste'), sig = JSON.stringify(liste.map(m => [m.i, m.t, m.e]));
+  if (sig === dernierNb) return;
+  const nouveau = !Array.isArray(dernierN) ? true : liste.length !== dernierN;
+  dernierNb = sig; dernierN = liste.length;
+  const haut = zone.scrollTop;
   zone.replaceChildren();
+  $('astuce').style.display = liste.some(m => m.p === pseudo && m.i) ? 'block' : 'none';
   if (!liste.length) {
     const v = document.createElement('div'); v.className = 'vide'; v.textContent = 'Soyez le premier à écrire 🙂';
     zone.appendChild(v); return;
@@ -332,11 +342,20 @@ function rendre(liste) {
     const b = document.createElement('div'); b.className = 'bulle' + (m.p === pseudo ? ' moi' : '');
     if (m.p !== pseudo) { const q = document.createElement('div'); q.className = 'qui'; q.textContent = m.p; b.appendChild(q); }
     const t = document.createElement('div'); t.textContent = m.t; b.appendChild(t);
-    const h = document.createElement('div'); h.className = 'quand'; h.textContent = heure(m.d); b.appendChild(h);
+    const h = document.createElement('div'); h.className = 'quand'; h.textContent = heure(m.d) + (m.e ? ' · modifié' : ''); b.appendChild(h);
+    if (m.p === pseudo && m.i) b.onclick = () => commencerModif(m);
     zone.appendChild(b);
   }
-  zone.scrollTop = zone.scrollHeight;
+  zone.scrollTop = nouveau ? zone.scrollHeight : haut;
 }
+function commencerModif(m) {
+  modif = m.i; $('texte').value = m.t; $('bandeauModif').style.display = 'flex'; $('pErreur').textContent = '';
+  $('texte').focus(); $('texte').style.height = 'auto'; $('texte').style.height = Math.min(110, $('texte').scrollHeight) + 'px';
+}
+function finirModif() {
+  modif = null; $('texte').value = ''; $('texte').style.height = ''; $('bandeauModif').style.display = 'none';
+}
+$('annulerModif').onclick = finirModif;
 
 async function chargerMessages(silencieux) {
   const m = medias[index];
@@ -363,13 +382,13 @@ if (window.visualViewport) {
 
 function ouvrirPanneau() {
   if (!medias[index]) return;
-  panneauOuvert = true; dernierNb = -1;
+  panneauOuvert = true; dernierNb = -1; dernierN = null;
   $('panneau').style.display = 'flex'; $('moi').textContent = 'Vous : ' + pseudo;
   rendre([]); dernierNb = -1; ajusterPanneau(); chargerMessages();
   minuteur = setInterval(() => chargerMessages(true), 6000);   // les nouveaux messages arrivent tout seuls
 }
 function fermerPanneau() {
-  panneauOuvert = false; clearInterval(minuteur); $('panneau').style.display = 'none';
+  panneauOuvert = false; clearInterval(minuteur); $('panneau').style.display = 'none'; finirModif();
 }
 
 $('barre').onclick = ouvrirPanneau;
@@ -380,9 +399,11 @@ $('saisie').addEventListener('submit', async e => {
   if (!texte || !m) return;
   $('envoyer').disabled = true; $('pErreur').textContent = '';
   try {
-    await api({ action: 'envoyer', code, appareil, id: m.id, texte });
-    $('texte').value = ''; $('texte').style.height = '';
-    dernierNb = -1; await chargerMessages();
+    if (modif) await api({ action: 'modifier', code, appareil, mid: modif, texte });
+    else await api({ action: 'envoyer', code, appareil, id: m.id, texte });
+    const etaitModif = !!modif;
+    finirModif();
+    dernierNb = -1; if (!etaitModif) dernierN = null; await chargerMessages();
   } catch (err) { $('pErreur').textContent = '⚠️ ' + err.message; }
   $('envoyer').disabled = false;
 });
