@@ -55,6 +55,13 @@
   #ajouter { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 8px; z-index: 2; margin: 0;
              width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 22px; background: #3fa7ff; opacity: .85; }
   #quitter { left: 64px !important; }
+  #cloche { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 120px; z-index: 2; margin: 0; display: none;
+            width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 22px; background: #2ec27e; opacity: .85; }
+  #menu { display: none; position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.55); align-items: flex-end; justify-content: center; }
+  #menu div { width: 100%; max-width: 480px; background: #fff; border-radius: 22px 22px 0 0; padding: 12px 12px calc(16px + env(safe-area-inset-bottom)); }
+  #menu button { display: block; width: 100%; margin: 8px 0; text-align: left; background: #ff5fa2; font-size: 19px; }
+  #menu button:nth-child(2) { background: #ff9f1c; } #menu button:nth-child(3) { background: #3fa7ff; } #menu button:nth-child(4) { background: #2ec27e; }
+  #menu button.annuler { background: #8e6bbf; text-align: center; }
   #barre { position: absolute; left: 16px; right: 16px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 2;
            display: none; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 28px; cursor: pointer;
            background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.25); color: #fff; font-size: 16px; }
@@ -99,7 +106,11 @@
   <div id="galerie">
     <div id="compteur"></div>
     <button id="ajouter" title="Ajouter des photos">📷</button>
-    <input id="fichiers" type="file" accept="image/*" multiple hidden>
+    <button id="cloche" title="Activer les notifications">🔔</button>
+    <input id="inPhotos" type="file" accept="image/*" multiple hidden>
+    <input id="inPrise" type="file" accept="image/*" capture="environment" hidden>
+    <input id="inFilm" type="file" accept="video/*" capture="environment" hidden>
+    <input id="inVideo" type="file" accept="video/*" hidden>
     <button id="quitter" title="Changer de code">🔒</button>
     <button id="actualiser" title="Actualiser">🔄</button>
     <div id="scene"></div>
@@ -107,6 +118,14 @@
     <button class="fleche" id="droite">▶</button>
     <div id="barre"><span id="barreTexte"></span><span id="barrePar"></span></div>
   </div>
+
+  <div id="menu"><div>
+    <button id="mPrise">📸 Prendre une photo</button>
+    <button id="mFilm">🎥 Filmer une vidéo (15 s maximum)</button>
+    <button id="mPhotos">🖼️ Photos de la galerie</button>
+    <button id="mVideo">🎞️ Vidéo de la galerie (100 Mo maximum)</button>
+    <button class="annuler" id="mAnnuler">Annuler</button>
+  </div></div>
 
   <div id="panneau">
     <div id="pHaut"><b>Messages 💬</b><span id="moi"></span><button id="fermer">✕</button></div>
@@ -118,6 +137,7 @@
     </form>
   </div>
 
+<script src="firebase-config.js"></script>
 <script>
 // ====== RÉGLAGE ======
 const URL_API = 'https://script.google.com/macros/s/AKfycbwT64VAhCwv98PyewXbiPT9rPST4CGaeMjhdwKIHM1COplyLTlNdISgX_xZ2EqxnBmO/exec';
@@ -179,6 +199,7 @@ async function entrer(auto) {
     $('connexion').style.display = 'none';
     $('galerie').style.display = 'block';
     afficher();
+    proposerNotifications();
   } catch (e) {
     if (/Code incorrect/.test(e.message)) localStorage.removeItem('code');
     $('erreur').textContent = e.message;
@@ -187,14 +208,42 @@ async function entrer(auto) {
   }
 }
 
+const pause = ms => new Promise(r => setTimeout(r, ms));
+function enOctets(b64) {
+  const t = atob(b64), o = new Uint8Array(t.length);
+  for (let i = 0; i < t.length; i++) o[i] = t.charCodeAt(i);
+  return o;
+}
+async function morceauVideo(id, k) {           // 3 essais par morceau
+  for (let essai = 0; ; essai++) {
+    try { return await api({ action: 'video', code, id, part: k }); }
+    catch (e) { if (essai >= 2) throw e; await pause(2000); }
+  }
+}
+// Une vidéo est téléchargée par morceaux de 4 Mo (3 à la fois), avec le pourcentage affiché
+async function telechargerVideo(id) {
+  const premier = await morceauVideo(id, 0), total = premier.parts, bouts = [enOctets(premier.data)];
+  const maj = n => { if (medias[index] && medias[index].id === id) $('compteur').textContent = 'Chargement de la vidéo… ' + Math.round(n / total * 100) + ' %'; };
+  maj(1);
+  for (let k = 1; k < total; k += 3) {
+    const lot = [];
+    for (let j = k; j < Math.min(k + 3, total); j++) lot.push(morceauVideo(id, j));
+    (await Promise.all(lot)).forEach(r => bouts.push(enOctets(r.data)));
+    maj(Math.min(k + 3, total));
+  }
+  // une seule vidéo gardée en mémoire (les vidéos sont lourdes)
+  medias.forEach(x => { if (x.t === 'video' && x.id !== id && cache[x.id]) { URL.revokeObjectURL(cache[x.id]); delete cache[x.id]; } });
+  return URL.createObjectURL(new Blob(bouts, { type: premier.mime || 'video/mp4' }));
+}
+
 function charger(i) {
   const m = medias[i], id = m.id;
   if (cache[id]) return Promise.resolve(cache[id]);
   if (enCours[id]) return enCours[id];
   enCours[id] = (async () => {
-    const j = await api({ action: m.t === 'video' ? 'video' : 'photo', code, id });
-    const dataUrl = m.t === 'video' ? j.video : j.image;
-    const blob = await (await fetch(dataUrl)).blob();
+    if (m.t === 'video') return (cache[id] = await telechargerVideo(id));
+    const j = await api({ action: 'photo', code, id });
+    const blob = await (await fetch(j.image)).blob();
     return (cache[id] = URL.createObjectURL(blob));
   })().finally(() => delete enCours[id]);
   return enCours[id];
@@ -357,21 +406,106 @@ function reduire(fichier) {
   });
 }
 
-$('ajouter').onclick = () => $('fichiers').click();
-$('fichiers').onchange = async e => {
-  const fichiers = [...e.target.files]; e.target.value = '';
-  if (!fichiers.length) return;
-  let envoyees = 0;
-  try {
-    for (const f of fichiers) {
-      $('compteur').textContent = 'Envoi ' + (envoyees + 1) + ' / ' + fichiers.length + '…';
-      await poster({ action: 'deposer', code, appareil, image: await reduire(f) });
-      envoyees++;
+const VIDEO_MAX = 100 * 1024 * 1024, MORCEAU_ENVOI = 3 * 1024 * 1024;   // 3 Mo = multiple de 256 Ko, exigé par Google
+
+function versBase64(blob) {
+  return new Promise((ok, ko) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',')[1]);
+    r.onerror = () => ko(new Error('Lecture du fichier impossible'));
+    r.readAsDataURL(blob);
+  });
+}
+function dureeVideo(f) {
+  return new Promise(ok => {
+    const v = document.createElement('video'), u = URL.createObjectURL(f);
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => { URL.revokeObjectURL(u); ok(v.duration); };
+    v.onerror = () => { URL.revokeObjectURL(u); ok(null); };
+    v.src = u;
+  });
+}
+
+async function envoyerVideo(f, dureeMax) {
+  if (f.size > VIDEO_MAX) throw new Error('Vidéo trop lourde (100 Mo maximum). Filmez en qualité normale.');
+  if (dureeMax) {   // certains appareils photo ignorent la limite de durée : on la vérifie
+    const d = await dureeVideo(f);
+    if (d && d > dureeMax + 1) throw new Error('Vidéo trop longue : ' + dureeMax + ' secondes maximum.');
+  }
+  const mime = /^video\//.test(f.type) ? f.type : 'video/mp4';
+  const { up } = await api({ action: 'debutvideo', code, appareil, taille: f.size, mime });
+  for (let a = 0; a < f.size; a += MORCEAU_ENVOI) {
+    const data = await versBase64(f.slice(a, a + MORCEAU_ENVOI));
+    for (let essai = 0; ; essai++) {
+      try { await poster({ action: 'morceauvideo', code, appareil, up, debut: a, data }); break; }
+      catch (e) { if (essai >= 2) throw e; await pause(2000); }
     }
-    $('compteur').textContent = envoyees > 1 ? envoyees + ' photos ajoutées 🎉' : 'Photo ajoutée 🎉';
+    $('compteur').textContent = 'Envoi de la vidéo… ' + Math.round(Math.min(f.size, a + MORCEAU_ENVOI) / f.size * 100) + ' %';
+  }
+}
+
+async function envoyerPhotos(fichiers) {
+  let n = 0;
+  for (const f of fichiers) {
+    $('compteur').textContent = 'Envoi de la photo ' + (n + 1) + ' / ' + fichiers.length + '…';
+    await poster({ action: 'deposer', code, appareil, image: await reduire(f) });
+    n++;
+  }
+  return n;
+}
+
+async function deposer(fichiers, genre) {
+  if (!fichiers.length) return;
+  let ok = 0, message = '';
+  try {
+    if (genre === 'photos') { ok = await envoyerPhotos(fichiers); message = ok > 1 ? ok + ' photos ajoutées 🎉' : 'Photo ajoutée 🎉'; }
+    else { await envoyerVideo(fichiers[0], genre === 'film' ? 15 : 0); ok = 1; message = 'Vidéo ajoutée 🎉'; }
+    $('compteur').textContent = message;
   } catch (err) { $('compteur').textContent = '⚠️ ' + err.message; }
-  if (envoyees) setTimeout(actualiser, 800);
+  if (ok) setTimeout(actualiser, 800);
+}
+for (const [id, genre] of [['inPhotos', 'photos'], ['inPrise', 'photos'], ['inFilm', 'film'], ['inVideo', 'video']]) {
+  $(id).onchange = e => { const l = [...e.target.files]; e.target.value = ''; deposer(l, genre); };
+}
+$('ajouter').onclick = () => { $('menu').style.display = 'flex'; };
+$('mAnnuler').onclick = () => { $('menu').style.display = 'none'; };
+$('menu').onclick = e => { if (e.target.id === 'menu') $('menu').style.display = 'none'; };
+for (const [bouton, input] of [['mPrise', 'inPrise'], ['mFilm', 'inFilm'], ['mPhotos', 'inPhotos'], ['mVideo', 'inVideo']]) {
+  $(bouton).onclick = () => { $('menu').style.display = 'none'; $(input).click(); };
+}
+
+// ----- Notifications instantanées (Firebase Cloud Messaging) -----
+const notifPossible = !!(FIREBASE_CONFIG.apiKey && FIREBASE_VAPID && 'Notification' in window && 'serviceWorker' in navigator);
+function chargerScript(src) {
+  return new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
+}
+async function activerNotifications(demander) {
+  if (!notifPossible || Notification.permission === 'denied') return false;
+  if (Notification.permission !== 'granted') {
+    if (!demander || (await Notification.requestPermission()) !== 'granted') return false;
+  }
+  try {
+    if (!window.firebase) {
+      await chargerScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
+      await chargerScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
+    }
+    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+    const reg = await navigator.serviceWorker.ready;
+    const jeton = await firebase.messaging().getToken({ vapidKey: FIREBASE_VAPID, serviceWorkerRegistration: reg });
+    if (!jeton) return false;
+    await api({ action: 'jeton', code, appareil, jeton });
+    $('cloche').style.display = 'none';
+    return true;
+  } catch (e) { console.log('Notifications : ' + e); return false; }
+}
+$('cloche').onclick = async () => {
+  const ok = await activerNotifications(true);
+  $('compteur').textContent = ok ? 'Notifications activées 🔔' : '⚠️ Notifications non activées';
 };
+function proposerNotifications() {   // après la connexion
+  if (!notifPossible) return;
+  activerNotifications(false).then(ok => { if (!ok && Notification.permission !== 'denied') $('cloche').style.display = 'block'; });
+}
 
 // Événements
 $('entrer').onclick = () => entrer();
