@@ -86,6 +86,8 @@
   .puce { background: #fff; border: 1px solid #ddd; border-radius: 12px; padding: 1px 7px; font-size: 13px; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
   .puce.mienne { border-color: #ff5fa2; background: #ffe6f1; }
   .meta { font-size: 11px; color: #8a8d91; margin: 2px 6px 0; }
+  .capt { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 12px auto; font-size: 13px; color: #8a8d91; text-align: center; }
+  .capt img { width: 90px; height: 90px; object-fit: cover; border-radius: 12px; cursor: pointer; }
   .vu { text-align: right; font-size: 11px; color: #8a8d91; margin: 2px 8px 0; }
   .flash .bulle { outline: 3px solid #ff9f1c; outline-offset: 2px; }
   #ecrit { height: 22px; padding: 0 16px; font-size: 13px; color: #65676b; line-height: 22px; }
@@ -405,7 +407,7 @@ function vuPar() {
   return m ? { id: m.i, noms: vus.filter(v => v.p !== pseudo && v.d >= m.d).map(v => v.p) } : { id: null, noms: [] };
 }
 function signature() {
-  return JSON.stringify([items.map(x => [x.k, idDe(x), x.t, x.e, x.x, x.c, x.d, x.par]), re, vuPar(), plus, pseudo]);
+  return JSON.stringify([items.map(x => [x.k, idDe(x), x.t, x.e, x.x, x.s, x.c, x.d, x.par]), re, vuPar(), plus, pseudo]);
 }
 
 function rendreFil(opt = {}) {
@@ -437,7 +439,21 @@ function construire() {
   return noeuds;
 }
 
+function ligneCapture(x) {
+  const l = el('div', 'capt'), cible = idx[x.c] && idx[x.c].k === 'p' ? idx[x.c] : null;
+  l.dataset.cle = cleDe(x);
+  l.appendChild(el('div', '', '📸 ' + x.p + ' a fait une capture d\'écran' + (cible ? ' sur cette photo' : '') + ' · ' + heure(x.d)));
+  if (cible) {
+    const img = el('img'); img.draggable = false; img.alt = ''; img.dataset.mini = cible.id;
+    if (mini[cible.id]) img.src = mini[cible.id]; else demanderMini(cible.id);
+    img.onclick = () => ouvrirV(cible.id);
+    l.appendChild(img);
+  }
+  return l;
+}
+
 function ligne(x, debut, fin) {
+  if (x.k === 'm' && x.s) return ligneCapture(x);
   const moi = estMoi(x), nom = auteur(x), id = idDe(x);
   const l = el('div', 'ligne ' + (moi ? 'moi' : 'autre') + (debut ? ' debut' : '')); l.dataset.cle = cleDe(x);
   if (!moi) l.appendChild(fin ? avatar(nom) : el('div', 'avatarVide'));
@@ -761,7 +777,9 @@ async function telechargerVideo(id, progres) {
     (await Promise.all(lot)).forEach(r => bouts.push(enOctets(r.data)));
     progres(Math.min(k + 3, total) / total);
   }
-  return URL.createObjectURL(new Blob(bouts, { type: premier.mime || 'video/mp4' }));
+  // Chrome/Android refuse les types « quicktime » ou inconnus : le conteneur MP4/MOV est de toute façon détecté tout seul
+  const mime = /^video\/webm/.test(premier.mime || '') ? 'video/webm' : 'video/mp4';
+  return URL.createObjectURL(new Blob(bouts, { type: mime }));
 }
 
 // ===================== Visionneuse plein écran =====================
@@ -807,6 +825,11 @@ async function afficherV() {
       e = document.createElement('video'); e.src = g.url; e.autoplay = true; e.loop = true; e.controls = false;
       e.setAttribute('playsinline', ''); e.setAttribute('controlsList', 'nodownload'); e.disablePictureInPicture = true;
       e.addEventListener('click', () => e.paused ? e.play() : e.pause());
+      e.addEventListener('error', () => {
+        const c = e.error ? e.error.code : 0;
+        scene.replaceChildren(); $('vCompteur').textContent = '⚠️';
+        const d = el('div', '', 'Cette vidéo ne peut pas être lue sur cet appareil (format non pris en charge, code ' + c + '). Elle a probablement été filmée en HEVC/HDR : refilmez en « Plus compatible » (H.264).'); d.id = 'vMessage'; scene.appendChild(d);
+      });
       e.play().catch(() => { e.muted = true; e.play().catch(() => {}); });
     } else { e = document.createElement('img'); e.src = g.url; e.draggable = false; }
     scene.appendChild(e);
@@ -824,6 +847,25 @@ $('visionneuse').addEventListener('touchend', e => {
   if (vx0 === null) return; const dx = e.changedTouches[0].clientX - vx0; vx0 = null;
   if (Math.abs(dx) > 50) allerV(dx < 0 ? 1 : -1);
 });
+
+// ===================== Détection des captures d'écran (au mieux) =====================
+// Un navigateur ne peut pas voir une capture : on détecte seulement les raccourcis clavier
+// (Impr. écran, Win+Maj+S, Cmd+Maj+3/4/5) et l'impression, pendant qu'une photo est affichée.
+let derniereCapture = 0;
+function signalerCapture() {
+  if ($('visionneuse').style.display !== 'block') return;
+  const m = vListe[vIndex]; if (!m || Date.now() - derniereCapture < 20000) return;
+  derniereCapture = Date.now();
+  api({ action: 'capture', code, appareil, cible: m.id }).then(() => rafraichir(true)).catch(() => {});
+}
+document.addEventListener('keydown', e => {
+  const c = e.code, k = (e.key || '').toLowerCase();
+  if (k === 'printscreen' || c === 'PrintScreen'
+      || (e.metaKey && e.shiftKey && (k === 's' || ['Digit3', 'Digit4', 'Digit5'].includes(c)))
+      || (e.ctrlKey && e.shiftKey && k === 's')) signalerCapture();
+});
+document.addEventListener('keyup', e => { if (e.key === 'PrintScreen') signalerCapture(); });   // Windows ne donne que keyup
+window.addEventListener('beforeprint', signalerCapture);
 
 // ===================== Dépôt de photos et de vidéos =====================
 function reduire(fichier) {
